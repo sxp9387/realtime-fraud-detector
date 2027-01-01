@@ -1,5 +1,6 @@
+import json
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -65,3 +66,48 @@ def test_accepts_coordinates_at_the_limits(purchase):
 def test_rejects_bad_coordinates(purchase, field, degrees):
     with pytest.raises(ValueError, match=field):
         replace(purchase, **{field: degrees})
+
+
+def test_json_round_trip(purchase):
+    assert Transaction.from_json(purchase.to_json()) == purchase
+
+
+def test_json_keeps_amount_digits_and_utc_offset(purchase):
+    central = timezone(timedelta(hours=-6))
+    sent = replace(purchase, amount=Decimal("10.10"), time=purchase.time.astimezone(central))
+
+    received = Transaction.from_json(sent.to_json())
+
+    assert str(received.amount) == "10.10"
+    assert received.time.utcoffset() == timedelta(hours=-6)
+
+
+@pytest.mark.parametrize(
+    ("field", "bad"),
+    [
+        ("amount", 42.5),
+        ("amount", "lots"),
+        ("amount", "-1.00"),
+        ("time", 1798741800),
+        ("time", "yesterday"),
+        ("time", "2026-12-31T18:30:00"),
+    ],
+)
+def test_from_json_rejects_bad_values(purchase, field, bad):
+    record = json.loads(purchase.to_json())
+    record[field] = bad
+    with pytest.raises(ValueError):
+        Transaction.from_json(json.dumps(record))
+
+
+def test_from_json_names_missing_and_unknown_fields(purchase):
+    record = json.loads(purchase.to_json())
+    record["card"] = record.pop("card_id")
+    with pytest.raises(ValueError, match="card, card_id"):
+        Transaction.from_json(json.dumps(record))
+
+
+@pytest.mark.parametrize("text", ["", "{not json", "[]", "null"])
+def test_from_json_rejects_text_that_is_not_an_object(text):
+    with pytest.raises(ValueError):
+        Transaction.from_json(text)

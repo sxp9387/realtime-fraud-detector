@@ -1,7 +1,8 @@
+import json
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,35 @@ class Transaction:
 
         _check_coordinate("latitude", self.latitude, 90)
         _check_coordinate("longitude", self.longitude, 180)
+
+    def to_json(self):
+        record = asdict(self)
+        # As a string, the amount never passes through a float on the way back.
+        record["amount"] = str(self.amount)
+        record["time"] = self.time.isoformat()
+        return json.dumps(record)
+
+    @classmethod
+    def from_json(cls, text):
+        """Read a transaction from JSON. Raises ValueError if it is malformed or invalid."""
+        record = json.loads(text)
+        if not isinstance(record, dict):
+            raise ValueError("transaction must be a JSON object")
+
+        expected = {field.name for field in fields(cls)}
+        if record.keys() != expected:
+            wrong = ", ".join(sorted(record.keys() ^ expected))
+            raise ValueError(f"missing or unknown fields: {wrong}")
+
+        for name in ("amount", "time"):
+            if not isinstance(record[name], str):
+                raise ValueError(f"{name} must be a string")
+        try:
+            record["amount"] = Decimal(record["amount"])
+        except InvalidOperation:
+            raise ValueError("amount is not a number") from None
+        record["time"] = datetime.fromisoformat(record["time"])
+        return cls(**record)
 
 
 def _check_amount(amount):
